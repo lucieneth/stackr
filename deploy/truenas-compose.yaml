@@ -1,0 +1,16 @@
+services:
+  stackr:
+    image: ghcr.io/lucieneth/stackr:latest
+    restart: unless-stopped
+    ports:
+      - '30254:30254'
+    environment:
+      TZ: Europe/Prague
+      # The user that owns your media folders. 568 is "apps" on TrueNAS.
+      PUID: '568'
+      PGID: '568'
+    volumes:
+      # Settings and the database.
+      - /mnt/tank/apps/stackr:/data
+      # One folder that holds both the downloads and the library.
+      - /mnt/tank/media:/mnt/tank/media
