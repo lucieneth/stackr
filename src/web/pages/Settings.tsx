@@ -87,6 +87,11 @@ function SourceRow({ source, onChange, reload }: { source: Source; onChange: (so
   const update = useAction();
   const [isUpdated, setIsUpdated] = useState(false);
   const [dialog, setDialog] = useState<'edit' | 'remove' | null>(null);
+  // Only the last thing that was done has something to say. An older failure may not be true any more.
+  const forget = () => {
+    setIsUpdated(false);
+    for (const action of [test, toggle, update]) action.clear();
+  };
   return (
     <li className="py-4">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
@@ -94,7 +99,10 @@ function SourceRow({ source, onChange, reload }: { source: Source; onChange: (so
           label={`${t.enabled}: ${source.name}`}
           checked={source.enabled}
           disabled={toggle.busy}
-          onChange={(enabled) => void toggle.run(async () => onChange(await api.patch<Source>(`/sources/${source.id}`, { enabled })))}
+          onChange={(enabled) => {
+            forget();
+            void toggle.run(async () => onChange(await api.patch<Source>(`/sources/${source.id}`, { enabled })));
+          }}
         />
         <div className={cx('min-w-0 flex-1 basis-56', !source.enabled && 'opacity-60')}>
           <h3 className="font-semibold break-words">{source.name}</h3>
@@ -102,7 +110,14 @@ function SourceRow({ source, onChange, reload }: { source: Source; onChange: (so
           <p className="text-sm text-muted">{abilitiesOf(t, source)}</p>
         </div>
         <div className="flex flex-wrap items-center gap-1">
-          <Button small busy={test.busy} onClick={() => void test.run(async () => onChange(await api.post<Source>(`/sources/${source.id}/test`)))}>
+          <Button
+            small
+            busy={test.busy}
+            onClick={() => {
+              forget();
+              void test.run(async () => onChange(await api.post<Source>(`/sources/${source.id}/test`)));
+            }}
+          >
             {t.test}
           </Button>
           {source.site?.rulesUrl && (
@@ -110,7 +125,7 @@ function SourceRow({ source, onChange, reload }: { source: Source; onChange: (so
               small
               busy={update.busy}
               onClick={() => {
-                setIsUpdated(false);
+                forget();
                 void update.run(async () => onChange(await api.post<Source>(`/sources/${source.id}/rules`, {}))).then(setIsUpdated);
               }}
             >
@@ -126,7 +141,16 @@ function SourceRow({ source, onChange, reload }: { source: Source; onChange: (so
         {isUpdated && <Status ok>{t.rulesUpdated}</Status>}
         <Failure of={test.failure ?? update.failure ?? toggle.failure} />
       </div>
-      {dialog === 'edit' && <SourceDialog source={source} onSaved={reload} onClose={() => setDialog(null)} />}
+      {dialog === 'edit' && (
+        <SourceDialog
+          source={source}
+          onSaved={() => {
+            forget();
+            return reload();
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
       {dialog === 'remove' && <RemoveDialog source={source} onRemoved={reload} onClose={() => setDialog(null)} />}
     </li>
   );

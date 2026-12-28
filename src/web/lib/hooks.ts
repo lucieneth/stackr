@@ -40,6 +40,7 @@ export interface Action {
   busy: boolean;
   failure: unknown;
   run: (action: () => Promise<unknown>) => Promise<boolean>;
+  clear: () => void;
 }
 
 /** Runs one action at a time and keeps its error for the form that started it. */
@@ -63,7 +64,8 @@ export function useAction(): Action {
       setBusy(false);
     }
   }, []);
-  return { busy, failure, run };
+  const clear = useCallback(() => setFailure(null), []);
+  return { busy, failure, run, clear };
 }
 
 export function usePageTitle(title: string): void {

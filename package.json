@@ -1,6 +1,6 @@
 {
   "name": "stackr",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "type": "module",
   "description": "Search, pick and organize films and series for Jellyfin in one application.",
