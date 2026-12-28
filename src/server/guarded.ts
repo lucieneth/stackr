@@ -2,6 +2,8 @@ import { lookup as dnsLookup } from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
 import { BlockList, isIP, type LookupFunction } from 'node:net';
+import { promisify } from 'node:util';
+import zlib from 'node:zlib';
 import { OutsideError } from './outside.ts';
 
 /**
@@ -62,6 +64,20 @@ export async function guardedGet(address: string, options: Options): Promise<Gua
   }
 }
 
+const unzip = promisify(zlib.unzip);
+const unbrotli = promisify(zlib.brotliDecompress);
+
+/** Some caches send a compressed page even when nobody asked for one. The limit counts for the unpacked size too. */
+async function unpacked(body: Buffer, encoding: string | undefined, maxBytes: number): Promise<Buffer> {
+  const unpack = /^\s*(x-)?(gzip|deflate)\s*$/i.test(encoding ?? '') ? unzip : /^\s*br\s*$/i.test(encoding ?? '') ? unbrotli : null;
+  if (!unpack || body.length === 0) return body;
+  try {
+    return await unpack(body, { maxOutputLength: maxBytes });
+  } catch (error) {
+    throw new OutsideError((error as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE' ? 'too-big' : 'unreachable');
+  }
+}
+
 export interface OneAnswer {
   status: number;
   headers: http.IncomingHttpHeaders;
@@ -93,7 +109,9 @@ export async function guardedOnce(target: URL, options: { free: boolean; method?
         if (size > maxBytes) response.destroy(new OutsideError('too-big'));
         else parts.push(part);
       });
-      response.on('end', () => resolve({ status, headers: response.headers, location: null, body: Buffer.concat(parts) }));
+      response.on('end', () => {
+        unpacked(Buffer.concat(parts), response.headers['content-encoding'], maxBytes).then((whole) => resolve({ status, headers: response.headers, location: null, body: whole }), reject);
+      });
       response.on('error', reject);
     });
     call.on('error', reject);
