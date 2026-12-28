@@ -170,7 +170,7 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
 }
 
 /** A form in a dialog. It closes when the action goes well and shows the reason when it does not. */
-export function DialogForm(props: { title: string; submit: string; danger?: boolean; action: Action; onSubmit: () => Promise<unknown>; onClose: () => void; extra?: ReactNode; children?: ReactNode }) {
+export function DialogForm(props: { title: string; submit: string; danger?: boolean; action: Action; onSubmit: () => Promise<unknown>; onClose: () => void; /** After a success, instead of closing. */ onDone?: () => void; extra?: ReactNode; children?: ReactNode }) {
   const t = useTexts();
   return (
     <Dialog title={props.title} onClose={props.onClose}>
@@ -178,7 +178,7 @@ export function DialogForm(props: { title: string; submit: string; danger?: bool
         className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          void props.action.run(props.onSubmit).then((ok) => ok && props.onClose());
+          void props.action.run(props.onSubmit).then((ok) => ok && (props.onDone ?? props.onClose)());
         }}
       >
         {props.children}

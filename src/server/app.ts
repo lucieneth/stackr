@@ -22,7 +22,8 @@ import { importFromProwlarr } from './prowlarr.ts';
 import { cleanBase, QBittorrent } from './qbittorrent.ts';
 import { Releases } from './releases.ts';
 import { Setup } from './setup.ts';
-import { Sources } from './sources.ts';
+import { Sites } from './sites.ts';
+import { describeSite, fetchRules, Sources } from './sources.ts';
 import { Tmdb, type BareCard } from './tmdb.ts';
 
 const COOKIE = 'stackr_session';
@@ -66,8 +67,9 @@ export async function createApp(config: Config, dbFile = path.join(config.dataDi
   const jellyfin = new Jellyfin(settings);
   const tmdb = new Tmdb(settings, config.tmdbUrl, config.tmdbImages);
   const accounts = new Accounts(db, jellyfin);
-  const sources = new Sources(db);
-  const releases = new Releases(settings, sources, tmdb, config.allowLocal);
+  const sites = new Sites(config.allowLocal);
+  const sources = new Sources(db, sites);
+  const releases = new Releases(settings, sources, sites, tmdb, config.allowLocal);
   const qbittorrent = new QBittorrent(settings);
   const downloads = new Downloads(db, qbittorrent, releases, tmdb, () => settings.get('library') !== null);
   const opensubtitles = new OpenSubtitles(settings, config.opensubtitlesUrl, config.allowLocal);
@@ -265,6 +267,25 @@ export async function createApp(config: Config, dbFile = path.join(config.dataDi
   route('admin', 'PATCH', '/sources/:id', ({ request }) => sources.enable(read(Id, request.params).id, read(Enabled, request.body).enabled));
   route('admin', 'POST', '/sources/:id/test', ({ request }) => sources.test(read(Id, request.params).id));
   route('admin', 'DELETE', '/sources/:id', ({ request }) => sources.remove(read(Id, request.params).id));
+
+  const rules = z.string().max(200_000).default('');
+  const rulesUrl = z.union([z.literal(''), z.url({ protocol: /^https?$/ }).max(2000)]).default('');
+  const SiteBody = z.object({ name: line(100), link: line(2000), values: z.record(z.string().max(100), z.string().max(4000)).default({}), rules, rulesUrl, force });
+  const RulesBody = z.object({ rules, rulesUrl });
+  route('admin', 'POST', '/sources/rules', async ({ request }) => {
+    const body = read(RulesBody, request.body);
+    const text = body.rules || (await fetchRules(body.rulesUrl));
+    return { rules: text, site: describeSite(text) };
+  });
+  route('admin', 'POST', '/sources/site', ({ request }) => {
+    const { force, ...input } = read(SiteBody, request.body);
+    return sources.addSite(input, force);
+  });
+  route('admin', 'PUT', '/sources/:id/site', ({ request }) => {
+    const { force, ...input } = read(SiteBody, request.body);
+    return sources.editSite(read(Id, request.params).id, input, force);
+  });
+  route('admin', 'POST', '/sources/:id/rules', ({ request }) => sources.updateRules(read(Id, request.params).id, read(z.object({ force }), request.body).force));
 
   const ProwlarrBody = z.object({ url: line(2000), apiKey: line(500) });
   route('admin', 'POST', '/sources/prowlarr', ({ request }) => {

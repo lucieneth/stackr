@@ -29,6 +29,15 @@ export type ErrorCode =
   | 'source-no-torrents'
   | 'source-key-again'
   | 'source-limit'
+  | 'source-challenge'
+  | 'source-login'
+  | 'source-login-missing'
+  | 'source-nothing'
+  | 'source-local-address'
+  | 'rules-invalid'
+  | 'rules-unsupported'
+  | 'rules-other-site'
+  | 'rules-unreachable'
   | 'release-gone'
   | 'torrent-gone'
   | 'torrent-invalid'
@@ -137,7 +146,29 @@ export interface Episode {
   download: DownloadStage | null;
 }
 
-export type SourceType = 'torznab' | 'rss';
+/** A site is read directly, by a file with rules for it. */
+export type SourceType = 'torznab' | 'rss' | 'site';
+
+export interface SiteField {
+  name: string;
+  label: string;
+  type: 'text' | 'password' | 'checkbox' | 'select';
+  options: { value: string; label: string }[];
+  /** Always empty for a password, see hasValue. A checkbox has "true" or "false". */
+  value: string;
+  hasValue: boolean;
+  isRequired: boolean;
+}
+
+/** What a file with rules says about its site. */
+export interface SiteInfo {
+  title: string;
+  links: string[];
+  fields: SiteField[];
+  isPrivate: boolean;
+  /** The rules themselves say that the site stops robots. */
+  hasChallenge: boolean;
+}
 
 /** What a test of a source found out. */
 export interface SourceAbilities {
@@ -164,6 +195,8 @@ export interface Source {
   abilities: SourceAbilities | null;
   checkedAt: number | null;
   error: ApiError | null;
+  /** Only for a site. */
+  site: (SiteInfo & { link: string; rulesUrl: string }) | null;
 }
 
 export interface Connections {

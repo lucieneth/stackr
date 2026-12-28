@@ -1,18 +1,29 @@
 import { XMLParser } from 'fast-xml-parser';
-import type { ApiError, Source, SourceAbilities, SourceType } from '../shared/api.ts';
+import type { ApiError, SiteInfo, Source, SourceAbilities, SourceType } from '../shared/api.ts';
 import type { Db } from './db.ts';
 import { AppError, notFound } from './errors.ts';
+import { guardedGet, HomeAddressError } from './guarded.ts';
 import { ask, OutsideError } from './outside.ts';
+import { readRules, settingsOf } from './rules.ts';
+import type { Site, Sites } from './sites.ts';
 
 /** Prowlarr asks the site behind it first, and that takes a while. */
 const TIMEOUT_MS = 45_000;
 
 export interface SourceInput {
   name: string;
-  type: SourceType;
+  type: Exclude<SourceType, 'site'>;
   url: string;
   apiKey: string;
   enabled: boolean;
+}
+
+export interface SiteInput {
+  name: string;
+  link: string;
+  values: Record<string, string>;
+  rules: string;
+  rulesUrl: string;
 }
 
 interface SourceRow {
@@ -25,6 +36,14 @@ interface SourceRow {
   abilities: string | null;
   checked_at: number | null;
   error: string | null;
+  site: string | null;
+}
+
+/** What is stored for a site. Its address is in the same column as for other sources. */
+interface StoredSite {
+  rules: string;
+  rulesUrl: string;
+  values: Record<string, string>;
 }
 
 type Xml = Record<string, unknown>;
@@ -124,6 +143,8 @@ export interface OpenSource {
   url: string;
   apiKey: string;
   abilities: SourceAbilities | null;
+  /** Only for a site. */
+  site: Site | null;
 }
 
 /** An empty query gets the newest. */
@@ -226,16 +247,64 @@ export async function testSource(address: Address): Promise<SourceAbilities> {
   return { ...caps, title: caps.title || feed.title, found: feed.torrents };
 }
 
+/** What the person can choose and fill in. Passwords don't go to the page. */
+export function describeSite(source: string, values: Record<string, string> = {}): SiteInfo {
+  const rules = readRules(source);
+  return {
+    title: rules.name,
+    links: rules.links,
+    fields: settingsOf(rules).map(({ name, label, type, options, fallback, isRequired }) => {
+      const value = values[name] ?? fallback;
+      return { name, label, type, options: Object.entries(options).map(([key, text]) => ({ value: key, label: text })), value: type === 'password' ? '' : value, hasValue: value !== '', isRequired };
+    }),
+    isPrivate: rules.type !== 'public',
+    hasChallenge: rules.settings?.some(({ type }) => type === 'info_flaresolverr') ?? false,
+  };
+}
+
+/** Gets a file with rules from the address the person gave. */
+export async function fetchRules(address: string): Promise<string> {
+  if (!URL.canParse(address)) throw new AppError(400, 'invalid', 'rulesUrl');
+  const answer = await guardedGet(address, { trusted: new URL(address).origin, allowLocal: false, timeoutMs: 20_000, maxBytes: 200_000 }).catch((error: unknown) => {
+    if (error instanceof OutsideError || error instanceof HomeAddressError) throw new AppError(400, 'rules-unreachable');
+    throw error;
+  });
+  if ('magnet' in answer || answer.status !== 200) throw new AppError(400, 'rules-unreachable', 'magnet' in answer ? undefined : String(answer.status));
+  return answer.body.toString('utf8');
+}
+
 /** The address without anything that could be a secret. */
 function shownAddress(row: SourceRow): string {
   const url = new URL(row.url);
   return row.type === 'rss' ? url.origin : url.origin + url.pathname;
 }
 
+function siteOf(row: SourceRow): Site | null {
+  if (!row.site) return null;
+  const { rules, values } = JSON.parse(row.site) as StoredSite;
+  return { rules, values, link: row.url };
+}
+
+/** Keeps only what the rules ask for. */
+function checkSite(input: SiteInput, oldLink?: string): Site {
+  const rules = readRules(input.rules);
+  // New rules can forget an address that still works for this person.
+  if (!rules.links.includes(input.link) && input.link !== oldLink) throw new AppError(400, 'invalid', 'link');
+  const values = Object.fromEntries(settingsOf(rules).flatMap(({ name }) => (input.values[name] === undefined ? [] : [[name, input.values[name]]])));
+  return { rules: input.rules, link: input.link, values };
+}
+
 export class Sources {
   readonly #db: Db;
-  constructor(db: Db) {
+  readonly #sites: Sites;
+  constructor(db: Db, sites: Sites) {
     this.#db = db;
+    this.#sites = sites;
+  }
+
+  /** Works for every type of source. */
+  ask(source: OpenSource, query: Record<string, string>, signal: AbortSignal): Promise<FeedItem[]> {
+    return source.site ? this.#sites.search(source.site, query, signal) : askSource(source, query, signal);
   }
 
   #row(id: number): SourceRow {
@@ -255,7 +324,19 @@ export class Sources {
       abilities: row.abilities ? (JSON.parse(row.abilities) as SourceAbilities) : null,
       checkedAt: row.checked_at,
       error: row.error ? (JSON.parse(row.error) as ApiError) : null,
+      site: this.#siteInfo(row),
     };
+  }
+
+  #siteInfo(row: SourceRow): Source['site'] {
+    if (!row.site) return null;
+    const { rules, rulesUrl, values } = JSON.parse(row.site) as StoredSite;
+    try {
+      return { ...describeSite(rules, values), link: row.url, rulesUrl };
+    } catch {
+      // A newer version can be stricter. The source must still be there to be repaired or removed.
+      return { title: row.name, links: [row.url], fields: [], isPrivate: true, hasChallenge: false, link: row.url, rulesUrl };
+    }
   }
 
   list(): Source[] {
@@ -270,6 +351,7 @@ export class Sources {
       url: row.url,
       apiKey: row.api_key,
       abilities: row.abilities ? (JSON.parse(row.abilities) as SourceAbilities) : null,
+      site: siteOf(row),
     }));
   }
 
@@ -283,9 +365,49 @@ export class Sources {
     return this.#toApi(this.#row(Number(lastInsertRowid)));
   }
 
+  async addSite(input: SiteInput, force: boolean): Promise<Source> {
+    const site = checkSite(input);
+    const result = await this.#attempt(() => this.#sites.test(site), force);
+    const { lastInsertRowid } = this.#db
+      .prepare("INSERT INTO sources (name, type, url, api_key, enabled, abilities, checked_at, error, site) VALUES (?, 'site', ?, '', 1, ?, ?, ?, ?)")
+      .run(input.name, site.link, result.abilities, Date.now(), result.error, JSON.stringify({ rules: site.rules, rulesUrl: input.rulesUrl, values: site.values } satisfies StoredSite));
+    return this.#toApi(this.#row(Number(lastInsertRowid)));
+  }
+
+  /** Empty rules or passwords mean the old ones. */
+  async editSite(id: number, change: SiteInput, force: boolean): Promise<Source> {
+    const row = this.#row(id);
+    if (!row.site) throw notFound();
+    const old = JSON.parse(row.site) as StoredSite;
+    const rules = change.rules || old.rules;
+    // The login must not go to a different site because of somebody else's rules.
+    if (readRules(rules).id !== readRules(old.rules).id) throw new AppError(400, 'rules-other-site');
+    const values = { ...change.values };
+    for (const { name, type } of settingsOf(readRules(rules))) {
+      if (type !== 'password' || values[name] || !old.values[name]) continue;
+      if (new URL(change.link).origin !== new URL(row.url).origin) throw new AppError(400, 'source-key-again');
+      values[name] = old.values[name];
+    }
+    const site = checkSite({ ...change, rules, values }, row.url);
+    const result = await this.#attempt(() => this.#sites.test(site), force);
+    this.#db
+      .prepare('UPDATE sources SET name = ?, url = ?, abilities = COALESCE(?, abilities), checked_at = ?, error = ?, site = ? WHERE id = ?')
+      .run(change.name, site.link, result.abilities, Date.now(), result.error, JSON.stringify({ rules, rulesUrl: change.rulesUrl, values: site.values } satisfies StoredSite), id);
+    return this.#toApi(this.#row(id));
+  }
+
+  /** Gets the rules again from their address. The rest stays. */
+  async updateRules(id: number, force: boolean): Promise<Source> {
+    const row = this.#row(id);
+    const old = row.site ? (JSON.parse(row.site) as StoredSite) : null;
+    if (!old?.rulesUrl) throw notFound();
+    return this.editSite(id, { name: row.name, link: row.url, values: old.values, rules: await fetchRules(old.rulesUrl), rulesUrl: old.rulesUrl }, force);
+  }
+
   /** An empty address or key means the old one, because the page never gets to see them. */
   async edit(id: number, change: { name: string; url: string; apiKey: string }, force: boolean): Promise<Source> {
     const old = this.#row(id);
+    if (old.type === 'site') throw notFound();
     let address: Address = { type: old.type, url: old.url, apiKey: old.api_key };
     if (change.url || change.apiKey) {
       const next = cleanAddress({ type: old.type, url: change.url || old.url, apiKey: change.apiKey });
@@ -316,11 +438,14 @@ export class Sources {
   /** A failure is an answer too, it is stored and shown at the source. */
   async test(id: number): Promise<Source> {
     const row = this.#row(id);
-    const result = await this.#try({ type: row.type, url: row.url, apiKey: row.api_key }, true);
+    const site = siteOf(row);
+    const { type } = row;
+    const result = site ? await this.#attempt(() => this.#sites.test(site), true) : type !== 'site' ? await this.#try({ type, url: row.url, apiKey: row.api_key }, true) : null;
+    if (!result) throw notFound();
     // What the source could do before is still the best guess when it is only down now.
     this.#db
-      .prepare('UPDATE sources SET abilities = COALESCE(?, abilities), checked_at = ?, error = ? WHERE id = ? AND url = ? AND api_key = ?')
-      .run(result.abilities, Date.now(), result.error, id, row.url, row.api_key);
+      .prepare('UPDATE sources SET abilities = COALESCE(?, abilities), checked_at = ?, error = ? WHERE id = ? AND url = ? AND api_key = ? AND site IS ?')
+      .run(result.abilities, Date.now(), result.error, id, row.url, row.api_key, row.site);
     return this.#toApi(this.#row(id));
   }
 
@@ -329,9 +454,13 @@ export class Sources {
     this.#db.prepare('DELETE FROM sources WHERE id = ?').run(id);
   }
 
-  async #try(address: Address, force: boolean): Promise<{ abilities: string | null; error: string | null }> {
+  #try(address: Address, force: boolean): Promise<{ abilities: string | null; error: string | null }> {
+    return this.#attempt(() => testSource(address), force);
+  }
+
+  async #attempt(test: () => Promise<SourceAbilities>, force: boolean): Promise<{ abilities: string | null; error: string | null }> {
     try {
-      return { abilities: JSON.stringify(await testSource(address)), error: null };
+      return { abilities: JSON.stringify(await test()), error: null };
     } catch (error) {
       if (!force || !(error instanceof AppError)) throw error;
       return { abilities: null, error: JSON.stringify(error.toApi()) };

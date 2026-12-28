@@ -51,13 +51,8 @@ export async function guardedGet(address: string, options: Options): Promise<Gua
     for (let hop = 0; hop < 6; hop++) {
       if (/^magnet:\?/i.test(url)) return { magnet: url };
       const target = new URL(url);
-      if (target.protocol !== 'http:' && target.protocol !== 'https:') throw new OutsideError('unreachable');
-      const free = options.allowLocal || target.origin === options.trusted;
-      // The lookup is skipped for addresses written as numbers.
-      const literal = target.hostname.replace(/^\[|\]$/g, '');
-      if (!free && isIP(literal) && isHomeAddress(literal)) throw new HomeAddressError();
-      const answer = await request(target, free, options.maxBytes, signal);
-      if ('body' in answer) return answer;
+      const answer = await guardedOnce(target, { free: options.allowLocal || target.origin === options.trusted, maxBytes: options.maxBytes, signal });
+      if (answer.location === null) return { status: answer.status, body: answer.body };
       url = /^magnet:/i.test(answer.location) ? answer.location : new URL(answer.location, target).href;
     }
     throw new OutsideError('unreachable');
@@ -67,15 +62,29 @@ export async function guardedGet(address: string, options: Options): Promise<Gua
   }
 }
 
-function request(target: URL, free: boolean, maxBytes: number, signal: AbortSignal): Promise<{ location: string } | { status: number; body: Buffer }> {
+export interface OneAnswer {
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  /** Where a redirect goes. Its body isn't read. */
+  location: string | null;
+  body: Buffer;
+}
+
+/** One request without following redirects. `free` lets it go to an address at home. */
+export async function guardedOnce(target: URL, options: { free: boolean; method?: 'GET' | 'POST'; headers?: Record<string, string>; body?: string | undefined; maxBytes: number; signal: AbortSignal }): Promise<OneAnswer> {
+  const { free, method = 'GET', headers, body, maxBytes, signal } = options;
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') throw new OutsideError('unreachable');
+  // The lookup is skipped for addresses written as numbers.
+  const literal = target.hostname.replace(/^\[|\]$/g, '');
+  if (!free && isIP(literal) && isHomeAddress(literal)) throw new HomeAddressError();
   return new Promise((resolve, reject) => {
     const client = target.protocol === 'https:' ? https : http;
     // No shared connections: one that was opened for the source could be used to go around the check.
-    const call = client.get(target, { agent: false, signal, headers: { 'user-agent': 'Stackr' }, ...(free ? {} : { lookup: guardedLookup }) }, (response) => {
+    const call = client.request(target, { agent: false, signal, method, headers: { 'user-agent': 'Stackr', ...headers }, ...(free ? {} : { lookup: guardedLookup }) }, (response) => {
       const status = response.statusCode ?? 0;
       if (status >= 300 && status < 400 && response.headers.location) {
         response.destroy();
-        return resolve({ location: response.headers.location });
+        return resolve({ status, headers: response.headers, location: response.headers.location, body: Buffer.alloc(0) });
       }
       const parts: Buffer[] = [];
       let size = 0;
@@ -84,9 +93,10 @@ function request(target: URL, free: boolean, maxBytes: number, signal: AbortSign
         if (size > maxBytes) response.destroy(new OutsideError('too-big'));
         else parts.push(part);
       });
-      response.on('end', () => resolve({ status, body: Buffer.concat(parts) }));
+      response.on('end', () => resolve({ status, headers: response.headers, location: null, body: Buffer.concat(parts) }));
       response.on('error', reject);
     });
     call.on('error', reject);
+    call.end(body);
   });
 }

@@ -9,7 +9,7 @@ One self-hosted application for finding films and series and getting them into y
 
 The interface is in English and Czech.
 
-Stackr comes without any sources. You add your own Torznab addresses or RSS feeds, and you are responsible for having the right to download what they offer.
+Stackr comes without any sources. You add your own Torznab addresses, RSS feeds, or sites, and you are responsible for having the right to download what they offer.
 
 ## What you need
 
@@ -26,6 +26,16 @@ Stackr comes without any sources. You add your own Torznab addresses or RSS feed
 5. Type in the setup code from the log of the application and follow the steps.
 
 Anywhere else with Docker, save the same file as `compose.yaml` and run `docker compose up -d`.
+
+## Sources
+
+Add them in **Settings → Sources**. There are three kinds:
+
+- **Torznab**: an address and an API key, for example from Prowlarr.
+- **RSS**: a feed with links to torrents. It offers only the newest items.
+- **Site**: Stackr searches the site by itself, by a rule file (YAML) in the format Prowlarr uses. Upload the file or type its address. With an address you can update the rules later with one button. If the site needs a login, type it into Stackr.
+
+Stackr does not get around bot protection. A site that shows a Cloudflare check does not work this way.
 
 ## Folders
 

@@ -5,7 +5,8 @@ import { AppError } from './errors.ts';
 import { guardedGet, HomeAddressError } from './guarded.ts';
 import { OutsideError } from './outside.ts';
 import { episodeCount, readRelease, warningsFor, wordsOf, type ReleaseInfo, type Wanted } from './release.ts';
-import { askSource, type FeedItem, type OpenSource, type Sources } from './sources.ts';
+import type { Site, Sites } from './sites.ts';
+import { type FeedItem, type OpenSource, type Sources } from './sources.ts';
 import type { Tmdb } from './tmdb.ts';
 import { readMagnet, readTorrent, type Torrent } from './torrent.ts';
 import { askTrackers, type Shared } from './trackers.ts';
@@ -30,6 +31,7 @@ export interface Held {
   /** Where the source is, its torrents may be at home too. */
   sourceOrigin: string;
   sourceName: string;
+  site: Site | null;
   torrent: Torrent | null;
   /** The file itself, qBittorrent gets exactly this. */
   file: Buffer | null;
@@ -106,12 +108,14 @@ export function queriesFor(source: OpenSource, target: Target, wanted: Wanted, s
 export class Releases {
   readonly #settings: Settings;
   readonly #sources: Sources;
+  readonly #sites: Sites;
   readonly #tmdb: Tmdb;
   readonly #allowLocal: boolean;
   readonly #held = new Map<string, Held>();
 
-  constructor(settings: Settings, sources: Sources, tmdb: Tmdb, allowLocal: boolean) {
+  constructor(settings: Settings, sources: Sources, sites: Sites, tmdb: Tmdb, allowLocal: boolean) {
     this.#settings = settings;
+    this.#sites = sites;
     this.#sources = sources;
     this.#tmdb = tmdb;
     this.#allowLocal = allowLocal;
@@ -168,7 +172,7 @@ export class Releases {
     const found = new Map<string, FeedItem>();
     const run = async (query: Query): Promise<AppError | null> => {
       try {
-        for (const item of await askSource(source, query, signal)) found.set(item.hash ?? `${item.name} ${item.size}`, item);
+        for (const item of await this.#sources.ask(source, query, signal)) found.set(item.hash ?? `${item.name} ${item.size}`, item);
         return null;
       } catch (error) {
         if (error instanceof AppError) return error;
@@ -229,7 +233,7 @@ export class Releases {
         // It says so when somebody chooses it.
       }
     }
-    const held: Held = { release, info, target, item, sourceOrigin: new URL(source.url).origin, sourceName: source.name, torrent, file: null, loading: null, expires: Date.now() + KEEP_MS };
+    const held: Held = { release, info, target, item, sourceOrigin: new URL(source.url).origin, sourceName: source.name, site: source.site, torrent, file: null, loading: null, expires: Date.now() + KEEP_MS };
     this.#held.set(id, held);
     for (const [key, old] of this.#held) {
       if (this.#held.size <= KEEP_COUNT && old.expires > Date.now()) break;
@@ -278,7 +282,9 @@ export class Releases {
   }
 
   async #fetch(held: Held): Promise<Torrent> {
-    const answer = await guardedGet(held.item.link, { trusted: held.sourceOrigin, allowLocal: this.#allowLocal, timeoutMs: 45_000, maxBytes: 20 * 1024 * 1024 }).catch((error: unknown) => {
+    // A site wants its cookies, and sometimes hides the torrent one page further.
+    const asked = held.site ? this.#sites.fetch(held.site, held.item.link) : guardedGet(held.item.link, { trusted: held.sourceOrigin, allowLocal: this.#allowLocal, timeoutMs: 45_000, maxBytes: 20 * 1024 * 1024 });
+    const answer = await asked.catch((error: unknown) => {
       if (error instanceof HomeAddressError) throw new AppError(400, 'torrent-local-address');
       if (error instanceof OutsideError) throw new AppError(502, error.problem === 'timeout' ? 'source-timeout' : 'source-unreachable');
       throw error;

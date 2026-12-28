@@ -1,6 +1,7 @@
 import { CircleAlert, CircleCheck, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { SUBTITLE_LANGUAGES, type Connections, type ProwlarrImport, type Source, type SourceType } from '../../shared/api.ts';
+import { SiteDialog } from '../components/SiteDialog.tsx';
 import { Button, cx, Dialog, DialogForm, Failure, Field, IconButton, LoadState, Select, Switch, TextInput } from '../components/ui.tsx';
 import { api, ApiFailure, describe } from '../lib/api.ts';
 import { languageList, languageText } from '../lib/format.ts';
@@ -28,6 +29,7 @@ function SourceDialog({ source, onSaved, onClose }: { source: Source | null; onS
   };
   const code = action.failure instanceof ApiFailure ? action.failure.error?.code : undefined;
   const canForce = code?.startsWith('source-') && code !== 'source-key-again';
+  if (form.type === 'site') return <SiteDialog source={source} onSaved={onSaved} onClose={onClose} />;
   return (
     <DialogForm
       title={source ? t.editSource : t.addSource}
@@ -43,6 +45,7 @@ function SourceDialog({ source, onSaved, onClose }: { source: Source | null; onS
             <Select {...props} value={form.type} onChange={(event) => setForm({ ...form, type: event.target.value as SourceType })}>
               <option value="torznab">{t.torznab}</option>
               <option value="rss">{t.rss}</option>
+              <option value="site">{t.site}</option>
             </Select>
           )}
         </Field>
@@ -73,13 +76,16 @@ function RemoveDialog({ source, onRemoved, onClose }: { source: Source; onRemove
 function abilitiesOf(t: Texts, { type, abilities }: Source): string {
   if (type === 'rss') return 'RSS';
   const can = abilities ? [abilities.search && t.canSearch.any, abilities.movieSearch && t.canSearch.movies, abilities.tvSearch && t.canSearch.series].filter(Boolean) : [];
-  return can.length > 0 ? `Torznab: ${can.join(', ')}` : 'Torznab';
+  const kind = type === 'site' ? t.siteShort : 'Torznab';
+  return can.length > 0 ? `${kind}: ${can.join(', ')}` : kind;
 }
 
 function SourceRow({ source, onChange, reload }: { source: Source; onChange: (source: Source) => void; reload: () => Promise<void> }) {
   const t = useTexts();
   const test = useAction();
   const toggle = useAction();
+  const update = useAction();
+  const [isUpdated, setIsUpdated] = useState(false);
   const [dialog, setDialog] = useState<'edit' | 'remove' | null>(null);
   return (
     <li className="py-4">
@@ -95,17 +101,30 @@ function SourceRow({ source, onChange, reload }: { source: Source; onChange: (so
           <p className="text-sm break-all text-muted">{source.address}</p>
           <p className="text-sm text-muted">{abilitiesOf(t, source)}</p>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           <Button small busy={test.busy} onClick={() => void test.run(async () => onChange(await api.post<Source>(`/sources/${source.id}/test`)))}>
             {t.test}
           </Button>
+          {source.site?.rulesUrl && (
+            <Button
+              small
+              busy={update.busy}
+              onClick={() => {
+                setIsUpdated(false);
+                void update.run(async () => onChange(await api.post<Source>(`/sources/${source.id}/rules`, {}))).then(setIsUpdated);
+              }}
+            >
+              {t.updateRules}
+            </Button>
+          )}
           <IconButton icon={Pencil} label={`${t.edit}: ${source.name}`} onClick={() => setDialog('edit')} />
           <IconButton icon={Trash2} label={`${t.remove}: ${source.name}`} onClick={() => setDialog('remove')} />
         </div>
       </div>
       <div className="mt-2 flex flex-col gap-2 sm:pl-15">
         {source.error ? <Status ok={false}>{describe(t, source.error)}</Status> : source.abilities && <Status ok>{t.works(source.abilities.found)}</Status>}
-        <Failure of={test.failure ?? toggle.failure} />
+        {isUpdated && <Status ok>{t.rulesUpdated}</Status>}
+        <Failure of={test.failure ?? update.failure ?? toggle.failure} />
       </div>
       {dialog === 'edit' && <SourceDialog source={source} onSaved={reload} onClose={() => setDialog(null)} />}
       {dialog === 'remove' && <RemoveDialog source={source} onRemoved={reload} onClose={() => setDialog(null)} />}

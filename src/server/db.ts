@@ -85,6 +85,8 @@ const MIGRATIONS = [
     PRIMARY KEY (kind, path, language)
   ) STRICT;
   `,
+  // JSON with the rules of a site and what the person filled in.
+  'ALTER TABLE sources ADD COLUMN site TEXT;',
 ];
 
 export function openDb(file: string): Db {
