@@ -67,6 +67,10 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
   );
 }
 
+export function TextArea({ className, ...rest }: ComponentProps<'textarea'>) {
+  return <textarea autoComplete="off" autoCapitalize="none" spellCheck={false} {...rest} className={cx(INPUT, 'py-2.5', className)} />;
+}
+
 export function TextInput({ className, ...rest }: ComponentProps<'input'>) {
   return <input type="text" autoComplete="off" autoCapitalize="none" spellCheck={false} {...rest} className={cx(INPUT, className)} />;
 }

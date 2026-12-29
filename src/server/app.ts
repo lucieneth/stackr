@@ -67,7 +67,7 @@ export async function createApp(config: Config, dbFile = path.join(config.dataDi
   const jellyfin = new Jellyfin(settings);
   const tmdb = new Tmdb(settings, config.tmdbUrl, config.tmdbImages);
   const accounts = new Accounts(db, jellyfin);
-  const sites = new Sites(config.allowLocal);
+  const sites = new Sites(config.allowLocal, () => settings.get('options')?.trackers ?? []);
   const sources = new Sources(db, sites);
   const releases = new Releases(settings, sources, sites, tmdb, config.allowLocal);
   const qbittorrent = new QBittorrent(settings);
@@ -334,6 +334,7 @@ export async function createApp(config: Config, dbFile = path.join(config.dataDi
       tmdb: { ok: tmdbOk },
       qbittorrent: torrents && live && { url: torrents.url, name: torrents.name, ...live },
       verifyPeers: releases.verifyPeers,
+      trackers: settings.get('options')?.trackers ?? [],
       library: folders && { ...folders, error: problem?.toApi() ?? null },
       defaultSavePath: defaultSavePath || null,
       opensubtitles: titles && { name: titles.name, languages: titles.languages, auto: titles.auto, skipSpoken: titles.skipSpoken, error: subtitles.problem },
@@ -405,8 +406,13 @@ export async function createApp(config: Config, dbFile = path.join(config.dataDi
   });
   route('admin', 'DELETE', '/connections/library', () => settings.remove('library'));
 
-  const Options = z.object({ verifyPeers: z.boolean() });
-  route('admin', 'PUT', '/options', ({ request }) => settings.set('options', read(Options, request.body)));
+  const Options = z.object({ verifyPeers: z.boolean(), trackers: z.array(line(500)).max(20).transform((all) => [...new Set(all)]) }).partial();
+  route('admin', 'PUT', '/options', ({ request }) => {
+    const options = read(Options, request.body);
+    const wrong = options.trackers?.find((tracker) => !/^(udp|https?):\/\/[^/\s]+/i.test(tracker) || !URL.canParse(tracker));
+    if (wrong) throw new AppError(400, 'tracker-address', wrong);
+    settings.set('options', { ...settings.get('options'), ...options });
+  });
 
   // --- The page
 

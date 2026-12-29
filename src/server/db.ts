@@ -109,7 +109,7 @@ export interface SettingValues {
   jellyfin: { url: string; serverId: string; name: string; apiKey: string };
   tmdb: { key: string };
   qbittorrent: { url: string; name: string; password: string };
-  options: { verifyPeers: boolean };
+  options: { verifyPeers?: boolean | undefined; trackers?: string[] | undefined };
   library: LibraryFolders;
   opensubtitles: { apiKey: string; name: string; password: string } & SubtitleOptions;
 }

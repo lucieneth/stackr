@@ -13,7 +13,7 @@ RUN apt-get update \
 WORKDIR /opt/stackr
 COPY --from=build /build/node_modules ./node_modules
 COPY --from=build /build/dist ./dist
-COPY package.json ./
+COPY package.json LICENSE ./
 COPY deploy/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod 755 /usr/local/bin/docker-entrypoint.sh
 # 568 is the user "apps" on TrueNAS.

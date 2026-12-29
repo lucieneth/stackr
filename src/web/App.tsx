@@ -88,7 +88,15 @@ export function App() {
             <Route path="*" element={<NotFound />} />
           </Routes>
         </main>
-        <footer className="mt-16 py-6 text-sm text-muted">{t.tmdbNotice}</footer>
+        <footer className="mt-16 flex flex-wrap gap-x-4 gap-y-1 py-6 text-sm text-muted">
+          <p className="mr-auto">{t.tmdbNotice}</p>
+          <a href="https://github.com/lucieneth/stackr" target="_blank" rel="noreferrer" className="hover:underline">
+            {t.sourceCode}
+          </a>
+          <a href="/licenses.txt" target="_blank" className="hover:underline">
+            {t.licences}
+          </a>
+        </footer>
         <ScrollRestoration />
       </div>
     </div>

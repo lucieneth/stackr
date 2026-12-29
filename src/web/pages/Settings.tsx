@@ -2,7 +2,7 @@ import { CircleAlert, CircleCheck, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { SUBTITLE_LANGUAGES, type Connections, type ProwlarrImport, type Source, type SourceType } from '../../shared/api.ts';
 import { SiteDialog } from '../components/SiteDialog.tsx';
-import { Button, cx, Dialog, DialogForm, Failure, Field, IconButton, LoadState, Select, Switch, TextInput } from '../components/ui.tsx';
+import { Button, cx, Dialog, DialogForm, Failure, Field, IconButton, LoadState, Select, Switch, TextArea, TextInput } from '../components/ui.tsx';
 import { api, ApiFailure, describe } from '../lib/api.ts';
 import { languageList, languageText } from '../lib/format.ts';
 import { useAction, useLoad, usePageTitle } from '../lib/hooks.ts';
@@ -440,12 +440,26 @@ function SubtitlesDialog({ current, onSaved, onClose }: { current: Connections['
   );
 }
 
+function TrackersDialog({ current, onSaved, onClose }: { current: string[]; onSaved: () => Promise<void>; onClose: () => void }) {
+  const t = useTexts();
+  const action = useAction();
+  const [text, setText] = useState(current.join('\n'));
+  const save = () => api.put('/options', { trackers: text.split(/\s+/).filter(Boolean) }).then(onSaved);
+  return (
+    <DialogForm title={t.trackers} submit={t.save} action={action} onClose={onClose} onSubmit={save}>
+      <Field label={t.trackersField} hint={t.trackersHint}>
+        {(props) => <TextArea {...props} rows={5} value={text} onChange={(event) => setText(event.target.value)} />}
+      </Field>
+    </DialogForm>
+  );
+}
+
 function ConnectionsSection() {
   const t = useTexts();
   const lang = useLang();
   const option = useAction();
   const connections = useLoad<Connections>('/connections');
-  const [dialog, setDialog] = useState<'jellyfin' | 'tmdb' | 'qbittorrent' | 'library' | 'opensubtitles' | null>(null);
+  const [dialog, setDialog] = useState<'jellyfin' | 'tmdb' | 'qbittorrent' | 'library' | 'opensubtitles' | 'trackers' | null>(null);
   const { data } = connections;
   return (
     <section className="rounded-2xl bg-panel p-5 sm:p-6">
@@ -520,12 +534,23 @@ function ConnectionsSection() {
               onChange={(verifyPeers) => void option.run(() => api.put('/options', { verifyPeers }).then(() => connections.set({ ...data, verifyPeers })))}
             />
           </li>
+          <li className="flex items-center justify-between gap-4 py-4">
+            <div className="min-w-0">
+              <h3 className="font-semibold">{t.trackers}</h3>
+              <p className="mt-0.5 max-w-prose text-sm text-muted">{t.trackersHint}</p>
+              <p className="mt-1 text-sm">{t.trackersCount(data.trackers.length)}</p>
+            </div>
+            <Button small look="normal" onClick={() => setDialog('trackers')}>
+              {data.trackers.length ? t.change : t.setUp}
+            </Button>
+          </li>
         </ul>
       )}
       {dialog === 'jellyfin' && data && <JellyfinDialog url={data.jellyfin.url} onSaved={connections.reload} onClose={() => setDialog(null)} />}
       {dialog === 'qbittorrent' && data && <QBittorrentDialog current={data.qbittorrent} onSaved={connections.reload} onClose={() => setDialog(null)} />}
       {dialog === 'library' && data && <LibraryDialog current={data.library} savePath={data.defaultSavePath} onSaved={connections.reload} onClose={() => setDialog(null)} />}
       {dialog === 'opensubtitles' && data && <SubtitlesDialog current={data.opensubtitles} onSaved={connections.reload} onClose={() => setDialog(null)} />}
+      {dialog === 'trackers' && data && <TrackersDialog current={data.trackers} onSaved={connections.reload} onClose={() => setDialog(null)} />}
       {dialog === 'tmdb' && <TmdbDialog onSaved={connections.reload} onClose={() => setDialog(null)} />}
     </section>
   );

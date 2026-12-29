@@ -38,6 +38,7 @@ export type ErrorCode =
   | 'rules-unsupported'
   | 'rules-other-site'
   | 'rules-unreachable'
+  | 'tracker-address'
   | 'release-gone'
   | 'torrent-gone'
   | 'torrent-invalid'
@@ -206,6 +207,8 @@ export interface Connections {
   qbittorrent: { url: string; name: string; version: string | null; error: ApiError | null } | null;
   /** Whether Stackr asks public trackers itself. They see the address of the server then. */
   verifyPeers: boolean;
+  /** Added to a magnet link when a public site gives only a hash. Empty until somebody fills them in. */
+  trackers: string[];
   /** Null until somebody sets the folders. */
   library: (LibraryFolders & { error: ApiError | null }) | null;
   /** Where qBittorrent saves by default, to fill in the form. */

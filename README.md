@@ -48,9 +48,10 @@ TrueNAS looks for a new version once a day and then offers **Update** at the app
 
 ## Good to know
 
-- Use Stackr in your home network. For access from outside, put it behind a VPN or a reverse proxy with HTTPS, and with a proxy set `TRUST_PROXY` to `1`.
+- Use Stackr in your home network. For access from outside, put it behind a VPN or a reverse proxy with HTTPS, and with a proxy set `TRUST_PROXY` to its address, for example `192.168.1.10`. Separate more proxies with commas. If the address changes, set `1`, and let nobody reach Stackr except through the proxy.
+- Stackr keeps the keys and passwords you give it in the data folder, and they are not encrypted. Do not share that folder, and protect its backups.
 - Files already in the library are never replaced without a confirmation.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 
-Licensed under [AGPL-3.0](LICENSE).
+Licensed under [AGPL-3.0](LICENSE). The licences of the fonts and libraries in the page are at `/licenses.txt` of a running Stackr.

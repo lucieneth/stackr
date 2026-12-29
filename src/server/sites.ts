@@ -22,9 +22,6 @@ const TORRENT_BYTES = 20 * 1024 * 1024;
 /** A wrong password isn't tried again and again, sites lock accounts for that. */
 const REFUSED_MS = 30 * 60_000;
 
-/** Some sites give only a hash. Without a tracker it would take long to find anybody. */
-const OPEN_TRACKERS = ['udp://tracker.opentrackr.org:1337/announce', 'udp://open.stealth.si:80/announce', 'udp://tracker.torrent.eu.org:451/announce', 'udp://exodus.desync.com:6969/announce'];
-
 export interface Site {
   /** The file as it was given. */
   rules: string;
@@ -173,10 +170,13 @@ const count = (text: string | undefined): number | null => {
 
 export class Sites {
   readonly #allowLocal: boolean;
+  readonly #trackers: () => string[];
   readonly #sessions = new Map<string, Session>();
 
-  constructor(allowLocal: boolean) {
+  /** Some public sites give only a hash. The trackers are the ones the person wants in such a magnet link. */
+  constructor(allowLocal: boolean, trackers: () => string[] = () => []) {
     this.#allowLocal = allowLocal;
+    this.#trackers = trackers;
   }
 
   /** A changed password or address starts from the beginning. */
@@ -347,7 +347,7 @@ export class Sites {
     const isPublic = rules.type === 'public';
     const magnet = [result['magnet'], result['download']].find((link) => link && /^magnet:\?/i.test(link));
     const hash = (/^[0-9a-f]{40}$/i.exec(result['infohash']?.trim() ?? '')?.[0] ?? /btih:([0-9a-f]{40})\b/i.exec(magnet ?? '')?.[1] ?? '').toLowerCase() || null;
-    const link = magnet || result['download'] || (hash ? magnetFor(hash, name, isPublic ? OPEN_TRACKERS : []) : '') || (rules.download?.selectors ? result['details'] : '');
+    const link = magnet || result['download'] || (hash ? magnetFor(hash, name, isPublic ? this.#trackers() : []) : '') || (rules.download?.selectors ? result['details'] : '');
     if (!name || !link || !/^(magnet:\?|https?:\/\/)/i.test(link)) return null;
     return { name, link, size: siteSize(result['size'] ?? ''), publishedAt: readWhen(date), seeders: count(result['seeders']), leechers: count(result['leechers']), hash, isPrivate: !isPublic };
   }
